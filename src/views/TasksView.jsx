@@ -1,301 +1,380 @@
 import { useState, useRef, useEffect } from 'react'
-import { Check, X, Pencil, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Check, Plus, Trash2, ChevronDown, CalendarDays } from 'lucide-react'
+import { useSwipeReveal } from '../hooks/useSwipeReveal'
 
-const FILTERS = ['all', 'active', 'done']
+const COLLAPSE_KEY = 'jojo_task_sections_collapsed'
 
-// ── Custom checkbox ────────────────────────────────────────────
-function Checkbox({ checked, onChange }) {
-  return (
-    <button
-      onClick={onChange}
-      className="w-4 h-4 border shrink-0 flex items-center justify-center transition-all duration-150 mt-0.5"
-      style={{
-        borderColor: checked ? '#b8864e' : '#4d4740',
-        background: checked ? '#b8864e' : 'transparent',
-      }}
-      aria-checked={checked}
-      role="checkbox"
-    >
-      {checked && <Check size={9} strokeWidth={3} style={{ color: '#0d0b0a' }} />}
-    </button>
-  )
+function loadCollapsed() {
+  try {
+    const raw = localStorage.getItem(COLLAPSE_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch {}
+  return {}
+}
+function saveCollapsed(state) {
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(state)) } catch {}
 }
 
-// ── Single task row ────────────────────────────────────────────
-function TaskRow({ todo, projects, onToggle, onUpdate, onDelete }) {
-  const [editing, setEditing] = useState(false)
-  const [titleDraft, setTitleDraft] = useState(todo.title)
-  const [showNotes, setShowNotes] = useState(false)
-  const [notesDraft, setNotesDraft] = useState(todo.notes || '')
-  const inputRef = useRef(null)
+// Sections collapse by default once empty (decluttering); Inbox stays open; Completed stays shut.
+function defaultCollapsed(sectionId, count) {
+  if (sectionId === 'inbox')     return false
+  if (sectionId === 'completed') return true
+  return count === 0
+}
+
+// ── due date helpers ──────────────────────────────────────────────
+function dueInfo(dateStr) {
+  if (!dateStr) return null
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const due = new Date(dateStr + 'T00:00:00')
+  const diff = Math.round((due - today) / 86_400_000)
+  if (diff < 0)  return { label: 'Overdue',  color: '#e05353' }
+  if (diff === 0) return { label: 'Today',    color: '#e8a33d' }
+  if (diff === 1) return { label: 'Tomorrow', color: '#a89f96' }
+  if (diff <= 6) return { label: due.toLocaleDateString('en-US', { weekday: 'short' }), color: '#6b6358' }
+  return { label: due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), color: '#6b6358' }
+}
+
+// ── CollapsibleContent — measured height transition ───────────────
+function CollapsibleContent({ collapsed, children }) {
+  const innerRef = useRef(null)
+  const [maxHeight, setMaxHeight] = useState(collapsed ? 0 : 'none')
 
   useEffect(() => {
-    if (editing && inputRef.current) inputRef.current.focus()
-  }, [editing])
-
-  function saveTitle() {
-    if (titleDraft.trim()) onUpdate(todo.id, { title: titleDraft.trim() })
-    else setTitleDraft(todo.title)
-    setEditing(false)
-  }
-
-  function saveNotes() {
-    onUpdate(todo.id, { notes: notesDraft.trim() })
-  }
-
-  const project = projects.find(p => p.id === todo.projectId)
+    const el = innerRef.current
+    if (!el) return
+    if (collapsed) {
+      setMaxHeight(el.scrollHeight)
+      const raf = requestAnimationFrame(() => requestAnimationFrame(() => setMaxHeight(0)))
+      return () => cancelAnimationFrame(raf)
+    } else {
+      setMaxHeight(el.scrollHeight)
+      const t = setTimeout(() => setMaxHeight('none'), 300)
+      return () => clearTimeout(t)
+    }
+  }, [collapsed])
 
   return (
-    <div
-      className="group border-b border-forge-800 last:border-b-0"
-      style={{ background: '#141210' }}
-    >
-      {/* Main row */}
-      <div className="flex items-start gap-3 px-4 py-3">
-        <Checkbox checked={todo.done} onChange={() => onToggle(todo.id)} />
-
-        <div className="flex-1 min-w-0">
-          {editing ? (
-            <input
-              ref={inputRef}
-              value={titleDraft}
-              onChange={e => setTitleDraft(e.target.value)}
-              onBlur={saveTitle}
-              onKeyDown={e => {
-                if (e.key === 'Enter') saveTitle()
-                if (e.key === 'Escape') { setTitleDraft(todo.title); setEditing(false) }
-              }}
-              className="w-full font-sans text-sm text-ash-200 bg-transparent border-b border-ember-700 focus:outline-none pb-0.5"
-            />
-          ) : (
-            <span
-              className={`font-sans text-sm leading-snug cursor-default select-text ${
-                todo.done ? 'line-through text-ash-600' : 'text-ash-200'
-              }`}
-            >
-              {todo.title}
-            </span>
-          )}
-
-          {/* Project tag + notes toggle */}
-          <div className="flex items-center gap-2 mt-1 flex-wrap">
-            {project && (
-              <span className="font-mono text-[9px] text-ash-700 flex items-center gap-1">
-                <span>{project.emoji}</span>
-                <span>{project.name}</span>
-              </span>
-            )}
-            {(todo.notes || !todo.done) && (
-              <button
-                onClick={() => setShowNotes(s => !s)}
-                className="font-mono text-[9px] text-ash-700 hover:text-ash-500 transition-colors flex items-center gap-0.5"
-              >
-                {showNotes ? <ChevronUp size={9} /> : <ChevronDown size={9} />}
-                {todo.notes ? 'notes' : 'add note'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Actions — visible on hover */}
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-          {!todo.done && (
-            <button
-              onClick={() => setEditing(true)}
-              className="p-1 text-ash-700 hover:text-ash-400 transition-colors"
-              title="Edit"
-            >
-              <Pencil size={11} />
-            </button>
-          )}
-          <button
-            onClick={() => onDelete(todo.id)}
-            className="p-1 text-ash-700 hover:text-ember-500 transition-colors"
-            title="Delete"
-          >
-            <Trash2 size={11} />
-          </button>
-        </div>
-      </div>
-
-      {/* Notes panel */}
-      {showNotes && (
-        <div className="px-4 pb-3 pl-11">
-          <textarea
-            value={notesDraft}
-            onChange={e => setNotesDraft(e.target.value)}
-            onBlur={saveNotes}
-            placeholder="Add a note…"
-            rows={2}
-            className="w-full font-sans text-xs text-ash-400 border border-forge-700/60 px-3 py-2 focus:outline-none focus:border-ember-700/60 resize-none placeholder-ash-700 leading-relaxed"
-            style={{ background: '#1c1916' }}
-          />
-        </div>
-      )}
+    <div style={{ maxHeight, overflow: 'hidden', transition: 'max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1)' }}>
+      <div ref={innerRef}>{children}</div>
     </div>
   )
 }
 
-// ── Quick-add form ─────────────────────────────────────────────
-function QuickAdd({ projects, onAdd }) {
-  const [title, setTitle] = useState('')
-  const [projectId, setProjectId] = useState('')
-  const [showProject, setShowProject] = useState(false)
+// ── TaskRow — slim, swipeable, animated checkbox ──────────────────
+function TaskRow({ todo, projectEmoji, onToggle, onUpdate, onDelete }) {
+  const [editing, setEditing]   = useState(false)
+  const [draft, setDraft]       = useState(todo.title)
+  const [checkedUI, setCheckedUI] = useState(todo.done)
+  const [animating, setAnimating] = useState(false)
+  const titleRef = useRef(null)
+  const swipe = useSwipeReveal({ disabled: editing })
+
+  useEffect(() => { setCheckedUI(todo.done) }, [todo.done])
+  useEffect(() => { if (editing) titleRef.current?.focus() }, [editing])
+
+  function handleToggle() {
+    if (animating) return
+    if (!todo.done) {
+      setCheckedUI(true)
+      setAnimating(true)
+      setTimeout(() => { onToggle(todo.id); setAnimating(false) }, 480)
+    } else {
+      setCheckedUI(false)
+      onToggle(todo.id)
+    }
+  }
+
+  function saveTitle() {
+    const t = draft.trim()
+    if (t) onUpdate(todo.id, { title: t })
+    else setDraft(todo.title)
+    setEditing(false)
+  }
+
+  function onRowClick() {
+    if (swipe.revealed) { swipe.close(); return }
+  }
+  function onTextClick(e) {
+    e.stopPropagation()
+    if (swipe.revealed) { swipe.close(); return }
+    if (!todo.done) setEditing(true)
+  }
+
+  const di = dueInfo(todo.dueDate)
+
+  return (
+    <div className="relative overflow-hidden">
+      {/* delete zone */}
+      <button
+        onClick={() => onDelete(todo.id)}
+        className="absolute right-0 top-0 bottom-0 flex items-center justify-center"
+        style={{ width: 72, background: '#9c3232' }}
+        aria-label="Delete task"
+      >
+        <Trash2 size={15} color="#f3eee8" />
+      </button>
+
+      {/* draggable row */}
+      <div
+        {...swipe.handlers}
+        onClick={onRowClick}
+        className="relative flex items-center gap-2.5 pl-3 pr-2"
+        style={{
+          minHeight: 44,
+          background: '#141210',
+          transform: `translateX(${swipe.dragX}px)`,
+          transition: swipe.isDragging ? 'none' : 'transform 0.2s ease',
+          touchAction: 'pan-y',
+        }}
+      >
+        {/* checkbox — 40x44 tap target around a 20px circle */}
+        <button
+          onClick={(e) => { e.stopPropagation(); handleToggle() }}
+          className="shrink-0 flex items-center justify-center"
+          style={{ width: 34, height: 44, marginLeft: -8 }}
+          role="checkbox"
+          aria-checked={checkedUI}
+          aria-label="Toggle complete"
+        >
+          <span
+            className="rounded-full border flex items-center justify-center"
+            style={{
+              width: 20, height: 20,
+              borderColor: checkedUI ? '#b8864e' : '#3d3730',
+              background: checkedUI ? '#b8864e' : 'transparent',
+              transition: 'background 0.2s ease, border-color 0.2s ease, transform 0.25s cubic-bezier(0.34,1.56,0.64,1)',
+              transform: animating ? 'scale(1.18)' : 'scale(1)',
+            }}
+          >
+            {checkedUI && <Check size={11} strokeWidth={3} style={{ color: '#0d0b0a' }} />}
+          </span>
+        </button>
+
+        {/* title */}
+        <div className="flex-1 min-w-0" onClick={onTextClick}>
+          {editing ? (
+            <input
+              ref={titleRef}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              onBlur={saveTitle}
+              onClick={e => e.stopPropagation()}
+              onKeyDown={e => {
+                if (e.key === 'Enter')  saveTitle()
+                if (e.key === 'Escape') { setDraft(todo.title); setEditing(false) }
+              }}
+              className="w-full font-sans text-[14px] text-ash-100 bg-transparent border-b border-ember-700 focus:outline-none"
+            />
+          ) : (
+            <span
+              className="font-sans text-[14px] leading-snug block truncate transition-colors duration-300"
+              style={{ color: checkedUI ? '#4d4740' : '#cdc5bc', textDecoration: checkedUI ? 'line-through' : 'none' }}
+            >
+              {projectEmoji && <span className="mr-1.5 opacity-70">{projectEmoji}</span>}
+              {todo.title}
+            </span>
+          )}
+        </div>
+
+        {/* due date — colored label if set, faint icon affordance if not */}
+        {!todo.done && (
+          <label
+            className="relative shrink-0 flex items-center justify-center"
+            style={{ minWidth: 30, height: 44 }}
+            onClick={e => e.stopPropagation()}
+          >
+            {di
+              ? <span className="font-mono text-[10px] px-0.5 whitespace-nowrap" style={{ color: di.color }}>{di.label}</span>
+              : <CalendarDays size={13} style={{ color: '#2a2520' }} />}
+            <input
+              type="date"
+              value={todo.dueDate || ''}
+              onChange={e => onUpdate(todo.id, { dueDate: e.target.value || null })}
+              className="absolute inset-0 opacity-0 cursor-pointer"
+            />
+          </label>
+        )}
+        {todo.done && di && (
+          <span className="font-mono text-[10px] px-0.5 shrink-0" style={{ color: '#342e28' }}>{di.label}</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── QuickAddInput — pinned at bottom of a section ─────────────────
+function QuickAddInput({ onAdd }) {
+  const [value, setValue] = useState('')
+  const inputRef = useRef(null)
 
   function submit(e) {
     e?.preventDefault()
-    if (!title.trim()) return
-    onAdd(title, projectId)
-    setTitle('')
-    setProjectId('')
-    setShowProject(false)
+    if (!value.trim()) return
+    onAdd(value.trim())
+    setValue('')
+    setTimeout(() => inputRef.current?.focus(), 0)
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="border border-forge-700/60 mb-6"
-      style={{ background: '#141210' }}
-    >
-      <div className="flex items-center gap-3 px-4 py-3">
-        {/* Static empty checkbox as visual cue */}
-        <div
-          className="w-4 h-4 border shrink-0"
-          style={{ borderColor: '#3d3730' }}
-        />
-        <input
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && submit()}
-          placeholder="Add a task… (press Enter)"
-          className="flex-1 font-sans text-sm text-ash-300 bg-transparent focus:outline-none placeholder-ash-700"
-        />
-        <button
-          type="button"
-          onClick={() => setShowProject(s => !s)}
-          className="font-mono text-[10px] text-ash-700 hover:text-ash-500 transition-colors shrink-0"
-        >
-          tag
-        </button>
-        {title.trim() && (
-          <button
-            type="submit"
-            className="font-mono text-[10px] text-ember-400 hover:text-ember-300 transition-colors shrink-0"
-          >
-            ADD →
-          </button>
-        )}
+    <form onSubmit={submit} className="flex items-center gap-2.5 pl-3 pr-4" style={{ minHeight: 44 }}>
+      <div
+        className="rounded-full border border-dashed shrink-0 flex items-center justify-center"
+        style={{ width: 20, height: 20, borderColor: '#2a2520', marginLeft: -8 }}
+      >
+        <Plus size={11} style={{ color: '#9a6e38' }} />
       </div>
-
-      {showProject && (
-        <div className="px-4 pb-3 border-t border-forge-800 pt-2">
-          <select
-            value={projectId}
-            onChange={e => setProjectId(e.target.value)}
-            className="font-mono text-[10px] text-ash-400 border border-forge-700/60 px-2 py-1.5 focus:outline-none focus:border-ember-700"
-            style={{ background: '#1c1916' }}
-          >
-            <option value="">No project</option>
-            {projects.map(p => (
-              <option key={p.id} value={p.id}>{p.emoji} {p.name}</option>
-            ))}
-          </select>
-        </div>
-      )}
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={e => setValue(e.target.value)}
+        placeholder="New task…"
+        className="flex-1 font-sans text-[14px] bg-transparent focus:outline-none placeholder-ash-700 text-ash-200 min-w-0"
+        style={{ height: 44 }}
+      />
     </form>
   )
 }
 
-// ── Main ───────────────────────────────────────────────────────
-export default function TasksView({ projects, todos, onAdd, onToggle, onUpdate, onDelete, onClearDone }) {
-  const [filter, setFilter] = useState('active')
-
-  const active = todos.filter(t => !t.done)
-  const done   = todos.filter(t => t.done)
-
-  const visible = filter === 'all'    ? todos
-                : filter === 'active' ? active
-                : done
-
-  // Sort: active by createdAt desc, done by doneAt desc
-  const sorted = [...visible].sort((a, b) => {
-    if (filter === 'done') return (b.doneAt || 0) - (a.doneAt || 0)
-    return b.createdAt - a.createdAt
-  })
-
+// ── TaskSection — collapsible header + rows + quick add ───────────
+function TaskSection({ section, todos, collapsed, onToggleCollapse, onToggle, onUpdate, onDelete, onAdd }) {
   return (
-    <div className="max-w-2xl">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 mb-6 flex-wrap">
-        <div>
-          <h2 className="font-mono text-xs tracking-[0.25em] text-ash-500 mb-1">TASKS</h2>
-          <p className="font-mono text-[10px] text-ash-700">
-            {active.length} remaining · {done.length} done
-          </p>
-        </div>
-        {done.length > 0 && (
+    <div className="border-b border-forge-800/60 last:border-b-0">
+      <button
+        onClick={onToggleCollapse}
+        className="w-full flex items-center gap-2 pl-3 pr-4 text-left"
+        style={{ minHeight: 44, background: '#0f0e0c' }}
+      >
+        <ChevronDown
+          size={13}
+          style={{ color: '#9a6e38', transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)', transition: 'transform 0.25s ease' }}
+        />
+        {section.emoji && <span className="text-[13px] leading-none">{section.emoji}</span>}
+        <span className="font-sans text-[13px] font-semibold text-ash-300 flex-1 truncate">{section.title}</span>
+        {todos.length > 0 && (
+          <span className="font-mono text-[10px] text-ash-600 bg-forge-800 px-2 py-0.5 rounded-full shrink-0">
+            {todos.length}
+          </span>
+        )}
+      </button>
+
+      <CollapsibleContent collapsed={collapsed}>
+        {todos.map(todo => (
+          <TaskRow key={todo.id} todo={todo} onToggle={onToggle} onUpdate={onUpdate} onDelete={onDelete} />
+        ))}
+        <QuickAddInput onAdd={onAdd} />
+      </CollapsibleContent>
+    </div>
+  )
+}
+
+// ── CompletedSection — global, collapsed by default ────────────────
+function CompletedSection({ todos, collapsed, onToggleCollapse, onToggle, onDelete, onClearDone }) {
+  if (todos.length === 0) return null
+  return (
+    <div className="border-b border-forge-800/60 last:border-b-0">
+      <button
+        onClick={onToggleCollapse}
+        className="w-full flex items-center gap-2 pl-3 pr-4 text-left"
+        style={{ minHeight: 44, background: '#0f0e0c' }}
+      >
+        <ChevronDown
+          size={13}
+          style={{ color: '#4d4740', transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)', transition: 'transform 0.25s ease' }}
+        />
+        <span className="font-mono text-[11px] tracking-[0.15em] text-ash-700 flex-1">COMPLETED</span>
+        <span className="font-mono text-[10px] text-ash-800 bg-forge-900 px-2 py-0.5 rounded-full shrink-0">{todos.length}</span>
+      </button>
+
+      <CollapsibleContent collapsed={collapsed}>
+        {todos.map(todo => (
+          <TaskRow
+            key={todo.id}
+            todo={todo}
+            projectEmoji={todo.projectEmoji}
+            onToggle={onToggle}
+            onUpdate={() => {}}
+            onDelete={onDelete}
+          />
+        ))}
+        <div className="px-4 py-2 flex justify-end" style={{ minHeight: 40 }}>
           <button
             onClick={onClearDone}
-            className="font-mono text-[10px] text-ash-700 hover:text-ember-400 transition-colors border border-forge-700/40 hover:border-ember-700/30 px-3 py-1.5"
+            className="font-mono text-[10px] text-ash-700 hover:text-ember-400 transition-colors"
           >
-            Clear {done.length} done
+            Clear all
           </button>
-        )}
-      </div>
-
-      {/* Quick add */}
-      <QuickAdd projects={projects} onAdd={onAdd} />
-
-      {/* Filter tabs */}
-      <div className="flex items-center gap-0 border-b border-forge-800 mb-4">
-        {FILTERS.map(f => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className="font-mono text-[10px] tracking-[0.15em] px-4 py-2.5 capitalize transition-colors border-b-2"
-            style={{
-              color: filter === f ? '#c8a46e' : '#4d4740',
-              borderBottomColor: filter === f ? '#c8a46e' : 'transparent',
-            }}
-          >
-            {f.toUpperCase()}
-            {f === 'active' && active.length > 0 && (
-              <span className="ml-1.5 font-mono text-[9px] text-ash-600">({active.length})</span>
-            )}
-            {f === 'done' && done.length > 0 && (
-              <span className="ml-1.5 font-mono text-[9px] text-ash-700">({done.length})</span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* Task list */}
-      {sorted.length === 0 ? (
-        <div className="py-12 text-center border border-forge-800" style={{ background: '#141210' }}>
-          <p className="font-mono text-xs text-ash-700">
-            {filter === 'done' ? 'Nothing completed yet.' : 'No tasks. Add one above.'}
-          </p>
         </div>
-      ) : (
-        <div className="border border-forge-700/60 overflow-hidden" style={{ background: '#141210' }}>
-          {sorted.map(todo => (
-            <TaskRow
-              key={todo.id}
-              todo={todo}
-              projects={projects}
+      </CollapsibleContent>
+    </div>
+  )
+}
+
+// ── Main ───────────────────────────────────────────────────────────
+export default function TasksView({ projects, todos, onAdd, onToggle, onUpdate, onDelete, onClearDone }) {
+  const [collapsedMap, setCollapsedMap] = useState(loadCollapsed)
+
+  function setSectionCollapsed(sectionId, value) {
+    setCollapsedMap(prev => {
+      const next = { ...prev, [sectionId]: value }
+      saveCollapsed(next)
+      return next
+    })
+  }
+
+  const activeTodos = todos.filter(t => !t.done)
+  const doneTodos = [...todos.filter(t => t.done)]
+    .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))
+    .map(t => ({ ...t, projectEmoji: projects.find(p => p.id === t.projectId)?.emoji }))
+
+  const sections = [
+    { id: 'inbox', title: 'Inbox', emoji: null },
+    ...projects.map(p => ({ id: p.id, title: p.name, emoji: p.emoji })),
+  ]
+
+  const completedCollapsed = collapsedMap.completed ?? defaultCollapsed('completed', doneTodos.length)
+
+  return (
+    <div className="max-w-md">
+      {/* Header */}
+      <div className="flex items-center justify-between px-1 mb-3">
+        <h2 className="font-mono text-[11px] tracking-[0.25em] text-ash-500">TASKS</h2>
+        <span className="font-mono text-[10px] text-ash-700">{activeTodos.length} open</span>
+      </div>
+
+      <div className="border border-forge-800 overflow-hidden rounded-lg" style={{ background: '#141210' }}>
+        {sections.map(section => {
+          const sectionTodos = activeTodos
+            .filter(t => (t.projectId || 'inbox') === section.id)
+            .sort((a, b) => b.createdAt - a.createdAt)
+          const collapsed = collapsedMap[section.id] ?? defaultCollapsed(section.id, sectionTodos.length)
+          return (
+            <TaskSection
+              key={section.id}
+              section={section}
+              todos={sectionTodos}
+              collapsed={collapsed}
+              onToggleCollapse={() => setSectionCollapsed(section.id, !collapsed)}
               onToggle={onToggle}
               onUpdate={onUpdate}
               onDelete={onDelete}
+              onAdd={title => onAdd(title, section.id === 'inbox' ? '' : section.id)}
             />
-          ))}
-        </div>
-      )}
+          )
+        })}
 
-      {/* All-done celebration */}
-      {active.length === 0 && todos.length > 0 && filter !== 'done' && (
-        <p className="font-mono text-[10px] text-ember-600/50 text-center mt-6 tracking-wider">
-          ✓ All done. Clean slate.
-        </p>
+        <CompletedSection
+          todos={doneTodos}
+          collapsed={completedCollapsed}
+          onToggleCollapse={() => setSectionCollapsed('completed', !completedCollapsed)}
+          onToggle={onToggle}
+          onDelete={onDelete}
+          onClearDone={onClearDone}
+        />
+      </div>
+
+      {activeTodos.length === 0 && doneTodos.length === 0 && (
+        <p className="font-mono text-[10px] text-ash-700 text-center mt-6">No tasks anywhere. Add one above.</p>
       )}
     </div>
   )

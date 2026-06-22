@@ -17,13 +17,14 @@ export function useTodos() {
     try { localStorage.setItem(KEY, JSON.stringify(next)) } catch {}
   }
 
-  function addTodo(title, projectId = '') {
+  function addTodo(title, projectId = '', dueDate = null) {
     if (!title.trim()) return
     const t = {
       id: `todo_${Date.now()}`,
       title: title.trim(),
       done: false,
       projectId,
+      dueDate,
       notes: '',
       createdAt: Date.now(),
       doneAt: null,
